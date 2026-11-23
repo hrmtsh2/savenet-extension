@@ -9,6 +9,7 @@
         expiresAt: 0,
         captured: false,
     };
+    const recentCaptures = new Map();
     
     function normalisePermalink(href){
         if (!href) return null;
@@ -312,7 +313,8 @@
     }
 
     function categoryNameFromElement(target){
-        const candidate = target.closest('[role="menuitem"], [role="option"], li, button');
+        const candidate = target.closest('[role="menuitem"], [role="option"]');
+        if (!candidate) return "";
         const rawName = candidate?.getAttribute("aria-label")
             || candidate?.getAttribute("title")
             || candidate?.textContent
@@ -360,6 +362,16 @@
         if (!post) return;
         if (categoryName) {
             post.raw = { ...(post.raw || {}), collectionName: categoryName };
+        }
+        const captureKey = `${post.postUrl}:${categoryName || "save"}`;
+        const previousCapture = recentCaptures.get(captureKey);
+        if (previousCapture && Date.now() - previousCapture < 2000) {
+            log("Ignored duplicate save capture:", post.postUrl);
+            return;
+        }
+        recentCaptures.set(captureKey, Date.now());
+        for (const [key, timestamp] of recentCaptures) {
+            if (Date.now() - timestamp > 10000) recentCaptures.delete(key);
         }
         sendCapture(post);
         log(`Captured save via ${media ? "media API" : "DOM fallback"}:`, post.postUrl);
@@ -442,7 +454,7 @@
         });
     }
 
-    async function importCollectionViaApi(collectionName, labelIds){
+    async function importCollectionViaApi(collectionName){
         console.log("[instagram.js] Starting collection API import...");        
         const urlMatch = window.location.pathname.match(/\/saved\/[^/]+\/(\d+)\/?$/);
         const collectionId = urlMatch ? urlMatch[1] : null;        
@@ -492,7 +504,6 @@
                     const post = extractPostFromMedia(media);
                     if (!post) continue;
                     if (collectionName && !/^\d+$/.test(collectionName)) post.raw.collectionName = collectionName;
-                    post.labelIds = Array.isArray(labelIds) ? labelIds : [];
                     sendCapture(post);
                     totalCaptured++;
                 }
@@ -529,7 +540,7 @@
     chrome.runtime.onMessage.addListener((msg) => {
         console.log("[SaveNet] instagram.js received message:", msg.type);
         if (msg.type === "start_collection_import") {
-            importCollectionViaApi(msg.collectionName, msg.labelIds);
+            importCollectionViaApi(msg.collectionName);
         }
     });
 

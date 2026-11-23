@@ -222,33 +222,6 @@
     color: #34434c;
     min-width: 0;
   }
-  .label-picker {
-    border: 1px solid #dcd9d0;
-    border-radius: 9px;
-    background: #fff;
-  }
-  .label-picker summary {
-    cursor: pointer;
-    padding: 9px 10px;
-    font-size: 12px;
-    font-weight: 500;
-  }
-  .label-options {
-    display: flex;
-    max-height: 140px;
-    flex-direction: column;
-    gap: 6px;
-    overflow-y: auto;
-    border-top: 1px solid #eeeae2;
-    padding: 8px 9px;
-  }
-  .label-option {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    color: #52616a;
-    font-size: 12px;
-  }
   .loading-ellipsis span {
     animation: loading-dot 1.2s infinite;
   }
@@ -291,18 +264,6 @@
       <a href="https://savenet.am1.tech/chat" target="_blank">SaveNet</a>
       to get recommendations and search through your saves.
     </p>
-
-    <div class="import-section">
-      <div class="log-header"><span>Labels for new saves</span></div>
-      <details class="label-picker">
-        <summary id="active-label-summary">Loading labels...</summary>
-        <div id="label-options" class="label-options"><span class="hint">Loading labels<span class="loading-ellipsis"><span>.</span><span>.</span><span>.</span></span></span></div>
-      </details>
-      <div class="hint" id="automatic-platform-label"></div>
-      <div class="hint">
-        Create new labels in the <a href="https://savenet.am1.tech/categories" target="_blank">SaveNet web app</a>, then return here to use them.
-      </div>
-    </div>
 
     <hr class="divider" />
 

@@ -8,9 +8,7 @@ const cognitoDomain = "https://ap-south-1gevfg0ops.auth.ap-south-1.amazoncognito
 const clientId = "52gkrui2tsdvgi7l27ojeh18oh";
 const redirectUri = `https://kmbfnbpogmgfmlohnajkpmeicocpedof.chromiumapp.org`;
 const scopes = "openid email profile"
-const labelsCacheTtlMs = 5 * 60 * 1000;
 let popupOpen = false;
-let labelsRefreshPromise = null;
 
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== "savenet-popup") return;
@@ -63,68 +61,11 @@ function normaliseLabelIds(labelIds){
     return [...new Set((Array.isArray(labelIds) ? labelIds : []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
 }
 
-async function getActiveLabelIds(){
-    const config = await getConfig();
-    return normaliseLabelIds(config.activeLabelIds);
-}
-
 async function applyActiveLabels(post){
-    const labelIds = Array.isArray(post.labelIds) ? normaliseLabelIds(post.labelIds) : await getActiveLabelIds();
-    return { ...post, labelIds };
-}
-
-async function getAvailableLabelsFromServer(){
-    const config = await getConfig();
-    if (!config.token) return { ok: false, error: "Not logged in", labels: [], activeLabelIds: [] };
-
-    try {
-        const response = await fetch(`${apiBase}/api/labels`, {
-            headers: { Authorization: `Bearer ${config.token}` }
-        });
-        if (!response.ok) throw new Error(`http_${response.status}`);
-        const data = await response.json();
-        const latestConfig = await getConfig();
-        const labels = Array.isArray(data.labels) ? data.labels.filter((label) => Number.isInteger(label?.id) && typeof label?.name === "string") : [];
-        const validIds = new Set(labels.map((label) => label.id));
-        const activeLabelIds = normaliseLabelIds(latestConfig.activeLabelIds).filter((id) => validIds.has(id));
-        await setConfig({ labels, activeLabelIds, labelsFetchedAt: Date.now() });
-        return { ok: true, labels, activeLabelIds };
-    } catch (err) {
-        return {
-            ok: false,
-            error: err?.message || "Unable to load labels",
-            labels: Array.isArray(config.labels) ? config.labels : [],
-            activeLabelIds: normaliseLabelIds(config.activeLabelIds)
-        };
-    }
-}
-
-async function getAvailableLabels(){
-    const config = await getConfig();
-    if (!config.token) return { ok: false, error: "Not logged in", labels: [], activeLabelIds: [] };
-
-    const labels = Array.isArray(config.labels) ? config.labels : [];
-    const cachedResult = {
-        ok: true,
-        labels,
-        activeLabelIds: normaliseLabelIds(config.activeLabelIds)
+    return {
+        ...post,
+        labelIds: Array.isArray(post.labelIds) ? normaliseLabelIds(post.labelIds) : [],
     };
-    const cacheAge = Date.now() - Number(config.labelsFetchedAt || 0);
-    if (Number(config.labelsFetchedAt || 0) > 0 && cacheAge < labelsCacheTtlMs) return cachedResult;
-    if (labels.length > 0) {
-        if (!labelsRefreshPromise) {
-            labelsRefreshPromise = getAvailableLabelsFromServer().finally(() => {
-                labelsRefreshPromise = null;
-            });
-        }
-        return cachedResult;
-    }
-    if (!labelsRefreshPromise) {
-        labelsRefreshPromise = getAvailableLabelsFromServer().finally(() => {
-            labelsRefreshPromise = null;
-        });
-    }
-    return labelsRefreshPromise;
 }
 
 async function getQueue(){
@@ -368,8 +309,6 @@ async function importBookmarksFromFolder(folderId) {
   const bookmarks = flattenBookmarksInFolder(folder.children || []);
   let sent = 0;
   let failed = 0;
-  const labelIds = await getActiveLabelIds();
-
   for (const bm of bookmarks) {
     if (!bm.url || bm.url.startsWith("javascript:")) continue;
     const post = {
@@ -385,7 +324,6 @@ async function importBookmarksFromFolder(folderId) {
         ? new Date(bm.dateAdded).toISOString()
         : new Date().toISOString(),
       sourceUrl: bm.url,
-      labelIds,
       raw: { title: bm.title, folderId },
     };
     const result = await handleCapture(post);
@@ -402,8 +340,6 @@ async function importReadingList() {
   const entries = await chrome.readingList.query({});
   let sent = 0;
   let failed = 0;
-  const labelIds = await getActiveLabelIds();
-
   for (const entry of entries) {
     const post = {
       platform: "reading_list",
@@ -418,7 +354,6 @@ async function importReadingList() {
         ? new Date(entry.creationTime).toISOString()
         : new Date().toISOString(),
       sourceUrl: entry.url,
-      labelIds,
       raw: { title: entry.title, hasBeenRead: entry.hasBeenRead },
     };
     const result = await handleCapture(post);
@@ -472,7 +407,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === "start_collection_import"){
-        getActiveLabelIds().then((labelIds) => chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+        chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
             console.log("[SaveNet BG] sending to tab:", tab?.id, tab?.url);
             if (!tab?.id || !tab.url){
                 sendResponse({ ok: false, error: "No active tab" });
@@ -481,11 +416,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const pathname = new URL(tab.url).pathname;
                 const match = pathname.match(/^\/[^/]+\/saved\/([^/]+)/);
                 const collectionName = match ? decodeURIComponent(match[1]).replace(/-/g, " ") : "";
-                chrome.tabs.sendMessage(tab.id, { type: "start_collection_import", collectionName, labelIds }, (response) => {
+                chrome.tabs.sendMessage(tab.id, { type: "start_collection_import", collectionName }, (response) => {
                 console.log("[SaveNet BG] content script response:", response, chrome.runtime.lastError?.message);
             });
             sendResponse({ ok: true });
-        }))
+        })
         return true;
     }
 
@@ -544,7 +479,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         startCognitoLogout()
           .catch(() => {})
           .finally(() => {
-            setConfig({ token: null, email: null, labels: [], activeLabelIds: [], labelsFetchedAt: 0 }).then(() => {
+            setConfig({ token: null, email: null }).then(() => {
                 sendResponse({ ok: true })
             })
           })
@@ -563,11 +498,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return true;
     }
 
-    if (msg.type === "get_labels"){
-        getAvailableLabels().then(sendResponse);
-        return true;
-    }
-
     if (msg.type === "get_active_platform") {
         chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
             try {
@@ -578,16 +508,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } catch {
                 sendResponse({ name: null });
             }
-        });
-        return true;
-    }
-
-    if (msg.type === "set_active_labels"){
-        getAvailableLabels().then(async ({ labels }) => {
-            const validIds = new Set(labels.map((label) => label.id));
-            const activeLabelIds = normaliseLabelIds(msg.labelIds).filter((id) => validIds.has(id));
-            await setConfig({ activeLabelIds });
-            sendResponse({ ok: true, activeLabelIds });
         });
         return true;
     }
