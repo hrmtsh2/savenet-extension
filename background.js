@@ -157,6 +157,15 @@ async function startCognitoLogout(){
     })
 }
 
+async function clearRevokedAccountData(config){
+    await chrome.storage.local.set({
+        [configKey]: { ...config, token: null, email: null },
+        [queueKey]: [],
+        [logKey]: [],
+    });
+    chrome.runtime.sendMessage({ type: "account_session_revoked" }).catch(() => {});
+}
+
 async function postCapture(post){
     const config = await getConfig();
     if (!config.token){
@@ -175,6 +184,10 @@ async function postCapture(post){
             }
         );
 
+        if (response.status === 401){
+            await clearRevokedAccountData(config);
+            return { ok: false, reason: "session_revoked" };
+        }
         if (!response.ok){
             return { ok: false, reason: `http_${response.status}` };
         }
@@ -210,6 +223,7 @@ async function handleCapture(post){
     });
     const labelledPost = await applyActiveLabels(post);
     const result = await postCapture(labelledPost);
+    if (result.reason === "session_revoked") return result;
 
     await appendLog({
         platform: labelledPost.platform,
@@ -240,6 +254,9 @@ async function flushQueue(){
         const index = remaining.indexOf(post);
         if (index !== -1) remaining.splice(index, 1);
         const result = await postCapture(post);
+        if (result.reason === "session_revoked") {
+            return { flushed, remaining: 0, revoked: true };
+        }
         if (result.ok){
             flushed += 1;
             await appendLog({
@@ -487,8 +504,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === "get_auth_state"){
-        getConfig().then((config) => {
-            sendResponse({ loggedIn: !!config.token, email: config.email || null });
+        getConfig().then(async (config) => {
+            if (!config.token) {
+                sendResponse({ loggedIn: false, email: null });
+                return;
+            }
+            try {
+                const response = await fetch(`${apiBase}/api/auth/extension-session`, {
+                    headers: { Authorization: `Bearer ${config.token}` },
+                    signal: AbortSignal.timeout(5000),
+                });
+                if (response.status === 401) {
+                    await clearRevokedAccountData(config);
+                    sendResponse({ loggedIn: false, email: null });
+                    return;
+                }
+                sendResponse({
+                    loggedIn: true,
+                    email: config.email || null,
+                    validationFailed: !response.ok,
+                });
+            } catch {
+                sendResponse({ loggedIn: true, email: config.email || null, validationFailed: true });
+            }
         });
         return true;
     }

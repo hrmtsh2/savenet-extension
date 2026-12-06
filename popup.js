@@ -212,6 +212,10 @@ document.getElementById("btn-import-collection").addEventListener("click", async
 });
 
 chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === "account_session_revoked"){
+    render();
+  }
+
   if (msg.type === "flush_queue_progress"){
     const retryBtn = document.getElementById("btn-flush");
     const progressEl = document.getElementById("retry-progress");
